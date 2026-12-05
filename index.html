@@ -111,6 +111,27 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .bil span{font-size:13px;color:var(--mute);display:block}
 .bil b{font-size:18px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .bnote{font-size:13px;color:var(--mute);margin-top:8px}
+.y5{padding:10px 0;border-bottom:1px solid var(--line)}
+.yoy{background:var(--panel);border-radius:16px;padding:14px;margin-bottom:10px}
+.yoy .tt{font-weight:700;font-size:16px}
+.yoy .pd{font-size:13px;color:var(--mute);margin-bottom:8px}
+.yoy .g{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.yoy .g div{background:var(--bg);border-radius:12px;padding:8px 10px}
+.yoy .g span{display:block;font-size:13px;color:var(--mute)}
+.yoy .g b{font-variant-numeric:tabular-nums;white-space:nowrap;font-size:17px}
+.yoy .g small{display:block;font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
+.yoy .g em{font-style:normal;font-weight:700;font-size:13px}
+.y5 .hd{display:flex;justify-content:space-between;gap:10px;font-size:15px}
+.y5 .hd b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.y5 .ln{display:grid;grid-template-columns:76px minmax(0,1fr) 110px;gap:8px;align-items:center;font-size:13px;color:var(--mute);margin-top:4px}
+.y5 .ln i{display:block;height:10px;border-radius:5px}
+.y5 .ln span:last-child{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--ink)}
+.y5 .ln{grid-template-columns:70px minmax(0,1fr) 92px 64px}
+.y5 .ev{font-size:12px;font-weight:700;text-align:right;white-space:nowrap}
+.y5 .ln .ev.up{color:var(--t)}.y5 .ln .ev.dn{color:#ff8f7d}.y5 .ln .ev.eq{color:var(--mute)}
+.y5 .ln span:nth-child(3){text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--ink)}
+.y5 .tag{display:inline-block;font-size:12px;border-radius:6px;padding:1px 7px;margin-left:6px;font-weight:700}
+.y5 .tag.up{background:var(--t);color:#0b1433}.y5 .tag.dn{background:var(--r);color:#fff}
 </style>
 <main class="wrap">
 <section class="view" id="v-apercu">
@@ -126,6 +147,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   <h2 class="sp" id="bilTitle">Bilan de l'année</h2>
   <div class="bil" id="bil"></div>
   <div class="bnote" id="bilNote"></div>
+  <h2 class="sp" id="y5Title">Revenus et dépenses sur 5 ans</h2>
+  <div class="yoy" id="yoy"></div>
+  <div id="y5"></div>
   <h2 class="sp">Les 12 prochains mois</h2>
   <div class="warn" id="dupWarn" hidden style="margin-bottom:10px"></div>
   <div id="proj"></div>
@@ -513,7 +537,7 @@ function render(){
   $("scaleTxt").textContent=ref>0?Math.round(used/ref*100)+" % "+(T.rev>0?"des revenus nets dépensés ou épargnés":"du budget total utilisé"):"Ajoute un revenu net ou des budgets pour voir ta jauge.";
   const ex=[];
   $("extra").textContent=ex.join(" · ");
-  renderAlerts(T);renderMeters(T);renderRecent(list);renderList(list);renderTrend();renderBilan();renderProj();renderRules();
+  renderAlerts(T);renderMeters(T);renderRecent(list);renderList(list);renderTrend();renderBilan();renderYoy();renderY5();renderProj();renderRules();
   renderBudgets();renderCats();renderAccounts();fillYears();
 
 }
@@ -567,14 +591,61 @@ function renderTrend(){
   if(!rows.length){$("trend").innerHTML='<div class="mute">Pas encore de données autour de ce mois.</div>';$("tsum").innerHTML="";return}
   const max=Math.max(1,...rows.map(r=>Math.abs(r.v)));
   const sgn=v=>(v>0?"+":v<0?"−":"")+money(Math.abs(v));
-  const past=rows.filter(r=>r.ym<=now),cum=past.reduce((a,r)=>a+r.v,0),neg=past.filter(r=>r.v<0).length;
-  $("tsum").innerHTML='<div><span>Cumul jusqu\'à ce mois-ci</span><b style="color:'+(cum<0?"var(--r)":"var(--t)")+'">'+esc(sgn(cum))+'</b></div>'+
-    '<div><span>Mois dans le rouge</span><b style="color:'+(neg?"var(--r)":"var(--ink)")+'">'+neg+' sur '+past.length+'</b></div>';
+  // Compte l'année civile du mois affiché (janvier à décembre), y compris les mois prévus.
+  const yr=S.month.slice(0,4),yrows=[];
+  for(let mo=1;mo<=12;mo++){const ym=yr+"-"+p2(mo),T=totals(monthAll(ym));if(T.rev||T.dep||T.epa)yrows.push({ym,v:Math.round((T.rev-T.dep-T.epa)*100)/100})}
+  const cum=yrows.reduce((a,r)=>a+r.v,0),neg=yrows.filter(r=>r.v<0).length,fut=yrows.some(r=>r.ym>now);
+  $("tsum").innerHTML='<div><span>Cumul '+yr+(fut?" (avec le prévu)":"")+'</span><b style="color:'+(cum<0?"var(--r)":"var(--t)")+'">'+esc(sgn(cum))+'</b></div>'+
+    '<div><span>Mois dans le rouge en '+yr+(fut?" (avec le prévu)":"")+'</span><b style="color:'+(neg?"var(--r)":"var(--ink)")+'">'+neg+' sur '+yrows.length+'</b></div>';
   $("trend").innerHTML=rows.map(({ym,T,v})=>{const m=+ym.slice(5,7),w=Math.abs(v)/max*50;
     const bar=v>=0?'<i style="left:50%;width:'+w+'%;background:var(--t)"></i>':'<i style="right:50%;width:'+w+'%;background:var(--r)"></i>';
     return '<button class="trow'+(ym===S.month?" cur":"")+(ym>now?" fut":"")+'" data-ym="'+ym+'" aria-label="'+esc(MOIS[m-1]+" "+ym.slice(0,4)+" : "+(v<0?"déficit de ":"surplus de ")+money(Math.abs(v)))+'">'+
       '<span class="m">'+esc(MC[m-1])+'<small>'+ym.slice(0,4)+'</small></span><span class="track">'+bar+'</span>'+
       '<span class="v" style="color:'+(v<0?"var(--r)":"var(--t)")+'">'+esc(sgn(v))+'</span></button>'}).join("");
+}
+function renderYoy(){
+  // Année affichée vs année précédente, à période égale (du 1er janvier à aujourd'hui si c'est l'année en cours), sans les entrées prévues.
+  const y=+S.month.slice(0,4),today=todayStr(),cy=+today.slice(0,4),box=$("yoy");
+  if(y>cy){box.innerHTML='<div class="tt">'+y+' vs '+(y-1)+'</div><div class="pd">L\'année '+y+' n\'est pas encore commencée.</div>';return}
+  const end=y===cy?today.slice(5):"12-31";
+  const per=yy=>{let all=[];const to=yy+"-"+end;for(let mo=1;mo<=+end.slice(0,2);mo++)all=all.concat(monthAll(yy+"-"+p2(mo)).filter(t=>t.date<=to&&t.date<=today));return all};
+  const A=per(y),B=per(y-1);
+  const lab=y===cy?"Du 1er janvier au "+longDate(y+"-"+end).replace(/ \d{4}$/,"")+", sans les entrées prévues":"Année complète";
+  if(!B.length){box.innerHTML='<div class="tt">'+y+' vs '+(y-1)+'</div><div class="pd">Pas encore d\'année précédente à comparer.</div>';return}
+  const a=totals(A),b=totals(B);a.ex=a.rev-a.dep-a.epa;b.ex=b.rev-b.dep-b.epa;
+  const cell=(l,k,goodUp)=>{const v=a[k],pv=b[k],d=v-pv;let e='<em style="color:var(--mute)">=</em>';
+    if(Math.abs(d)>=1){const pct=pv?Math.round(Math.abs(d)/Math.abs(pv)*100):null,better=(d>0)===goodUp;
+      e='<em style="color:'+(better?"var(--t)":"#ff8f7d")+'">'+(d>0?"▲ ":"▼ ")+(pct!=null&&pct<1000?pct+" %":money0(Math.abs(d)))+'</em>'}
+    return '<div><span>'+l+'</span><b>'+esc((v<0?"−":"")+money0(Math.abs(v)))+'</b> '+e+'<small>'+(y-1)+' : '+esc((pv<0?"−":"")+money0(Math.abs(pv)))+'</small></div>'};
+  box.innerHTML='<div class="tt">'+y+' vs '+(y-1)+', même période</div><div class="pd">'+esc(lab)+'</div><div class="g">'+
+    cell("Revenus","rev",true)+cell("Dépenses","dep",false)+cell("Épargne","epa",true)+cell("Excédent","ex",true)+'</div>';
+}
+function renderY5(){
+  // 5 ans à partir de la première année avec des données ; la fenêtre avance si on regarde une année plus loin.
+  const sy=+S.month.slice(0,4);let y0=sy;
+  for(const m in S.tx)if((S.tx[m]||[]).length)y0=Math.min(y0,+m.slice(0,4));
+  for(const r of S.recurring)if(r.start)y0=Math.min(y0,+r.start.slice(0,4));
+  if(sy>y0+4)y0=sy-4;
+  const today=todayStr(),ys=[];
+  for(let y=y0;y<=y0+4;y++){let all=[];for(let mo=1;mo<=12;mo++)all=all.concat(monthAll(y+"-"+p2(mo)));
+    ys.push({y,T:totals(all),fut:all.some(t=>t.date>today),has:all.length>0})}
+  $("y5Title").textContent="Revenus, dépenses et épargne de "+y0+" à "+(y0+4);
+  const max=Math.max(1,...ys.map(o=>Math.max(o.T.rev,o.T.dep,Math.abs(o.T.epa))));
+  // Indicateur par rapport à l'année d'avant : flèche + %, vert si c'est mieux, rouge si c'est pire.
+  const ev=(v,pv,goodUp)=>{if(pv==null)return '<span class="ev eq"></span>';
+    const d=v-pv;if(Math.abs(d)<1)return '<span class="ev eq">= </span>';
+    const pct=pv?Math.round(Math.abs(d)/Math.abs(pv)*100):null,better=(d>0)===goodUp;
+    return '<span class="ev '+(better?"up":"dn")+'">'+(d>0?"▲ ":"▼ ")+(pct!=null&&pct<1000?pct+" %":money0(Math.abs(d)))+'</span>'};
+  const ln=(lab,v,c,pv,goodUp)=>'<div class="ln"><span>'+lab+'</span><span><i style="width:'+(Math.abs(v)/max*100)+'%;background:'+c+'"></i></span><span>'+esc((v<0?"−":"")+money0(Math.abs(v)))+'</span>'+ev(v,pv,goodUp)+'</div>';
+  let prev=null;
+  $("y5").innerHTML=ys.map(({y,T,fut,has})=>{
+    if(!has)return '<div class="y5"><div class="hd"><span>'+y+'</span><span class="mute">Aucune donnée</span></div></div>';
+    const ex=T.rev-T.dep-T.epa,P=prev;
+    let tag="";if(P){const d=ex-P.ex;if(Math.abs(d)>=1)tag='<span class="tag '+(d>0?"up":"dn")+'">'+(d>0?"Mieux":"Moins bien")+" que "+P.y+'</span>'}
+    prev={y,ex,rev:T.rev,dep:T.dep,epa:T.epa};
+    return '<div class="y5"><div class="hd"><span>'+y+(fut?' <small class="mute">prévu</small>':'')+tag+'</span><b style="color:'+(ex<0?"var(--r)":"var(--t)")+'">'+esc((ex<0?"Déficit −":"Excédent +")+money0(Math.abs(ex)))+'</b></div>'+
+      ln("Revenus",T.rev,"var(--t)",P&&P.rev,true)+ln("Dépenses",T.dep,"var(--b)",P&&P.dep,false)+ln("Épargne",T.epa,"var(--y)",P&&P.epa,true)+ln("Excédent",ex,ex<0?"var(--r)":"var(--line)",P&&P.ex,true)+'</div>'}).join("")+
+    '<div class="bnote">Flèches : comparaison avec l\'année d\'avant. En vert, c\'est mieux (plus de revenus, moins de dépenses, plus d\'épargne, plus d\'excédent) ; en rouge, c\'est pire. Revenus nets ; épargne = cotisations − retraits.</div>';
 }
 function renderBilan(){
   const year=S.month.slice(0,4);$("bilTitle").textContent="Bilan "+year;
