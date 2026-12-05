@@ -963,7 +963,7 @@ function amountsIn(line){const out=[];let m;const L=fixDigits(line);AMT.lastInde
 function lev(a,b){if(Math.abs(a.length-b.length)>2)return 9;let p=[...Array(b.length+1).keys()];
   for(let i=1;i<=a.length;i++){const c=[i];for(let j=1;j<=b.length;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}return p[b.length]}
 // Signes propres à certains commerces, lisibles même quand le logo ne l'est pas.
-const SIGNS=[["Costco","Épicerie",/1018199561|12147.?329|FP\s*=\s*LES\s*DEUX|ENTR\s*:\s*\d+.{0,12}TR[MNH]|WHOLE\s?SALE|NOMBRE D.ARTICLES VEND/]];
+const SIGNS=[["Pharmaprix","Santé et pharmacie",/PHARMA.?PRIX|SHOPPERS|PHARMACIEN.{0,4}PROPRI|SIMON COURTEMANCHE/],["Costco","Épicerie",/1018199561|12147.?329|FP\s*=\s*LES\s*DEUX|ENTR\s*:\s*\d+.{0,12}TR[MNH]|WHOLE\s?SALE|NOMBRE D.ARTICLES VEND/]];
 // Numéros de TPS et de TVQ du commerce : on s'en sert pour se souvenir du marchand.
 function taxKeys(T){const out=new Set();let m;const re=/(\d[\dO]{8})\s?RT|(\d[\dO]{9})\s?TQ/g;
   while((m=re.exec(T)))out.add((m[1]?"RT":"TQ")+(m[1]||m[2]).replace(/O/g,"0"));return[...out]}
@@ -1011,10 +1011,17 @@ function parseReceipt(text){
   // Marchand et catégorie : 1) un commerce déjà corrigé (même no de TPS/TVQ), 2) un nom connu, même un peu mal lu, 3) un signe propre au commerce.
   let who="",cat="";const T=norm(t),keys=taxKeys(T.replace(/\s+(?=\d)/g,""));
   const k=knownShop(keys);if(k){who=k.who;cat=k.cat}
-  if(!who)for(const [name,c,label] of STORES)if(T.includes(norm(name))){who=label||name;cat=c;break}
+  // Nom en mot entier (« MAXI » ne doit pas venir d'un article comme « PAPIER MAXI » ou de « MAXIMUM »).
+  // On cherche d'abord dans l'en-tête et le bas de la facture, où le commerce s'affiche ; dans les articles, seulement les noms longs.
+  const hasName=(txt,name)=>new RegExp("(^|[^A-Z0-9])"+norm(name).replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"($|[^A-Z0-9])").test(txt);
+  const withAmt=lines.map(l=>amountsIn(l).length>0),fA=withAmt.indexOf(true),lA=withAmt.lastIndexOf(true);
+  const head=(fA<0?N.slice(0,8):N.slice(0,Math.min(fA,8))).concat(lA<0?[]:N.slice(lA+1).slice(-6)).join(" ");
+  if(!who)for(const [name,c,label] of STORES)if(hasName(head,name)){who=label||name;cat=c;break}
+  if(!who)for(const [name,c,re] of SIGNS)if(re.test(T)){who=name;cat=c;break}
+  if(!who)for(const [name,c,label] of STORES)if(norm(name).length>=6&&hasName(T,name)){who=label||name;cat=c;break}
   if(!who){const words=N.slice(0,10).join(" ").split(/[^A-Z]+/).filter(w=>w.length>=5);
     for(const [name,c,label] of STORES){const n=norm(name).replace(/[^A-Z]/g,"");if(n.length<5)continue;
-      if(words.some(w=>lev(w,n)<=(n.length>=8?2:1))){who=label||name;cat=c;break}}}
+      if(words.some(w=>Math.abs(w.length-n.length)<=(n.length>=8?1:0)&&lev(w,n)<=(n.length>=8?2:1))){who=label||name;cat=c;break}}}
   if(!who)for(const [name,c,re] of SIGNS)if(re.test(T)){who=name;cat=c;break}
   // Sinon, la première ligne qui ressemble à un vrai nom ; si rien n'est fiable, on laisse vide plutôt que d'inventer.
   if(!who){const first=lines.slice(0,6).find(l=>{const w=l.match(/[A-Za-zÀ-ÿ]{5,}/g)||[];const letters=(l.match(/[A-Za-zÀ-ÿ]/g)||[]).length;return w.length&&letters/l.replace(/\s/g,"").length>=0.8});
