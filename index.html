@@ -204,7 +204,8 @@ label.f textarea{padding:10px 12px;min-height:80px;resize:vertical}
   </div>
   <div id="scanBox">
     <div class="scan">
-      <label style="grid-column:1/-1">📷 Ajouter une facture (photo ou image)<input type="file" id="pick" accept="image/*"></label>
+      <label>📷 Prendre une photo<input type="file" id="cam" accept="image/*" capture="environment"></label>
+      <label class="alt">🖼️ Choisir une image<input type="file" id="pick" accept="image/*"></label>
     </div>
     <div class="mute" id="scanHint" style="font-size:13px">Tu peux photographier la facture ou choisir une image. Elle est lue directement sur ton téléphone, puis les champs se remplissent. La photo est gardée avec la dépense.</div>
     <div class="scanst" id="scanSt" hidden>
@@ -919,36 +920,60 @@ function loadScript(src){return new Promise((res,rej)=>{const s=document.createE
 async function getWorker(onPct){
   if(ocrWorker)return ocrWorker;
   if(!window.Tesseract)await loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js");
-  ocrWorker=await Tesseract.createWorker("fra",1,{logger:m=>{if(m&&typeof m.progress==="number")onPct(m.status,m.progress)}});
+  ocrWorker=await Tesseract.createWorker("fra+eng",1,{logger:m=>{if(m&&typeof m.progress==="number")onPct(m.status,m.progress)}});
+  try{await ocrWorker.setParameters({tessedit_pageseg_mode:"4",preserve_interword_spaces:"1"})}catch(e){}
   return ocrWorker;
 }
-async function shrink(file,max){
-  try{const bmp=await createImageBitmap(file);const k=Math.min(1,(max||1600)/Math.max(bmp.width,bmp.height));
-    const c=document.createElement("canvas");c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
-    const g=c.getContext("2d");g.filter="grayscale(1) contrast(1.35)";g.drawImage(bmp,0,0,c.width,c.height);
-    return await new Promise(r=>c.toBlob(b=>r(b||file),"image/jpeg",.9));}catch(e){return file}
+// Prépare la photo pour la lecture : largeur ~1600 px, noir et blanc avec un seuil adapté à l'éclairage local.
+async function shrink(file){
+  try{const bmp=await createImageBitmap(file);
+    let k=1600/bmp.width;k=Math.min(k,2);if(bmp.height*k>4200)k=4200/bmp.height;
+    const W=Math.round(bmp.width*k),H=Math.round(bmp.height*k);
+    const c=document.createElement("canvas");c.width=W;c.height=H;const g=c.getContext("2d",{willReadFrequently:true});
+    g.drawImage(bmp,0,0,W,H);const im=g.getImageData(0,0,W,H),d=im.data,n=W*H;
+    const gray=new Uint8Array(n);for(let i=0,j=0;i<n;i++,j+=4)gray[i]=(d[j]*77+d[j+1]*150+d[j+2]*29)>>8;
+    const ii=new Uint32Array((W+1)*(H+1));
+    for(let y=1;y<=H;y++){let row=0;for(let x=1;x<=W;x++){row+=gray[(y-1)*W+x-1];ii[y*(W+1)+x]=ii[(y-1)*(W+1)+x]+row}}
+    const r=Math.max(8,Math.round(W/64));
+    for(let y=0;y<H;y++){const y0=Math.max(0,y-r),y1=Math.min(H,y+r+1);
+      for(let x=0;x<W;x++){const x0=Math.max(0,x-r),x1=Math.min(W,x+r+1);
+        const sum=ii[y1*(W+1)+x1]-ii[y0*(W+1)+x1]-ii[y1*(W+1)+x0]+ii[y0*(W+1)+x0],mean=sum/((y1-y0)*(x1-x0));
+        const v=gray[y*W+x]<mean-12?0:255,j=(y*W+x)*4;d[j]=d[j+1]=d[j+2]=v;d[j+3]=255}}
+    g.putImageData(im,0,0);
+    return await new Promise(res=>c.toBlob(b=>res(b||file),"image/png"));}catch(e){return file}
 }
 async function keepPhoto(file){try{const bmp=await createImageBitmap(file);const k=Math.min(1,1400/Math.max(bmp.width,bmp.height));
     const c=document.createElement("canvas");c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext("2d").drawImage(bmp,0,0,c.width,c.height);
     const b=await new Promise(r=>c.toBlob(r,"image/jpeg",.75));return b||file}catch(e){return file}}
 // Marchands connus et leur catégorie
-const STORES=[["Costco","Épicerie"],["IGA","Épicerie"],["Metro","Épicerie"],["Maxi","Épicerie"],["Super C","Épicerie"],["Provigo","Épicerie"],["Loblaws","Épicerie"],["Adonis","Épicerie"],["Avril","Épicerie"],["Walmart","Épicerie"],["Marché Tradition","Épicerie"],["Intermarché","Épicerie"],
+const STORES=[["Costco","Épicerie"],["Wholesale","Épicerie","Costco"],["IGA","Épicerie"],["Metro","Épicerie"],["Maxi","Épicerie"],["Super C","Épicerie"],["Provigo","Épicerie"],["Loblaws","Épicerie"],["Adonis","Épicerie"],["Avril","Épicerie"],["Walmart","Épicerie"],["Marché Tradition","Épicerie"],["Intermarché","Épicerie"],
   ["Pharmaprix","Santé et pharmacie"],["Jean Coutu","Santé et pharmacie"],["Uniprix","Santé et pharmacie"],["Familiprix","Santé et pharmacie"],["Brunet","Santé et pharmacie"],["Proxim","Santé et pharmacie"],
   ["Esso","Essence"],["Shell","Essence"],["Petro-Canada","Essence"],["Ultramar","Essence"],["Couche-Tard","Essence"],["Irving","Essence"],["Crevier","Essence"],["Sonic","Essence"],
   ["Tim Hortons","Restaurants"],["McDonald","Restaurants"],["Subway","Restaurants"],["A&W","Restaurants"],["St-Hubert","Restaurants"],["Starbucks","Restaurants"],["Benny","Restaurants"],["Pizza","Restaurants"],["Restaurant","Restaurants"],
   ["Canadian Tire","Maison et quincaillerie"],["Home Depot","Maison et quincaillerie"],["Rona","Maison et quincaillerie"],["Réno-Dépôt","Maison et quincaillerie"],["BMR","Maison et quincaillerie"],["IKEA","Maison et quincaillerie"],["Dollarama","Maison et quincaillerie"],
   ["Winners","Vêtements"],["Simons","Vêtements"],["Old Navy","Vêtements"],["Sports Experts","Vêtements"],["Mark's","Vêtements"],["SAQ","Loisirs"],["Cineplex","Loisirs"],["Best Buy","Loisirs"]];
 const norm=x=>x.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toUpperCase();
-const AMT=/(\d{1,3}(?:[ ,.]\d{3})*|\d+)[.,]\s?(\d{2})(?!\d)/g;
-function amountsIn(line){const out=[];let m;AMT.lastIndex=0;while((m=AMT.exec(line))){const v=parseFloat(m[1].replace(/[ ,.]/g,"")+"."+m[2]);if(isFinite(v))out.push(v)}return out}
+const AMT=/(\d{1,3}(?:[ ,.]\d{3})*|\d+)\s?[.,]\s?(\d{2})(?!\d)/g;
+const fixDigits=l=>l.replace(/(\d)[Oo](?=\d)/g,"$10").replace(/([.,])[Oo]/g,"$10").replace(/[Oo](?=\d[.,]\d)/g,"0");
+function amountsIn(line){const out=[];let m;const L=fixDigits(line);AMT.lastIndex=0;while((m=AMT.exec(L))){const v=parseFloat(m[1].replace(/[ ,.]/g,"")+"."+m[2]);if(isFinite(v)&&v<100000)out.push(v)}return out}
 function parseReceipt(text){
   const lines=text.split(/\n/).map(l=>l.trim()).filter(Boolean),N=lines.map(norm);
-  // Total : une ligne « TOTAL » qui n'est ni un sous-total ni un total de taxes
-  let total=0;
+  const lastAmt=i=>{let a=amountsIn(lines[i]);if(!a.length&&lines[i+1]&&!/[A-Z]{3}/.test(N[i+1].slice(0,6)))a=amountsIn(lines[i+1]);return a.length?a[a.length-1]:0};
+  // On lit le sous-total, les taxes, les lignes « TOTAL » et les paiements par carte, puis on les recoupe.
+  let sub=0,taxTotal=0,taxSum=0;const cands=[],pay=[];
   for(let i=0;i<lines.length;i++){const L=N[i];
-    if(/TOTAL|MONTANT DU|A PAYER|GRAND TOTAL/.test(L)&&!/SOUS|SUB|TAXE|TAX|TPS|TVQ|GST|QST|ARTICLES|ECONOMI|RABAIS/.test(L)){
-      let a=amountsIn(lines[i]);if(!a.length&&lines[i+1])a=amountsIn(lines[i+1]);
-      const v=a.length?a[a.length-1]:0;if(v>total)total=v}}
+    if(/SOUS.?TOTAL|SUB.?TOTAL|S\/TOTAL|SOUS.?TOT/.test(L)){const v=lastAmt(i);if(v)sub=v;continue}
+    if(/TOTAL.{0,3}TAX|TAXES? TOTAL/.test(L)){const v=lastAmt(i);if(v)taxTotal=v;continue}
+    if(/T\.?P\.?S|G\.?S\.?T|T\.?V\.?Q|Q\.?S\.?T|H\.?S\.?T|^\W*TAXES?\b/.test(L)){const a=amountsIn(lines[i]);if(a.length)taxSum+=a[a.length-1];continue}
+    if(/T[O0]T[A4][L1I]|MONTANT D[UÛ]|A PAYER|GRAND TOTAL/.test(L)&&!/ECONOMI|RABAIS|ARTICLES|POINTS/.test(L)){const v=lastAmt(i);if(v)cands.push(v);continue}
+    if(/VISA|MASTER|DEBIT|INTERAC|CREDIT|AMEX|CARTE|APPROUV/.test(L)&&!/COMPTANT|CASH/.test(L)){const a=amountsIn(lines[i]);if(a.length)pay.push(a[a.length-1])}
+  }
+  const tax=taxTotal||taxSum,expected=sub?Math.round((sub+tax)*100)/100:0,near=(a,b)=>Math.abs(a-b)<=0.06;
+  let total=0;
+  if(expected)total=cands.find(c=>near(c,expected))||pay.find(c=>near(c,expected))||0;
+  if(!total&&pay.length)total=Math.max(...pay);
+  if(!total&&cands.length){const ok=cands.filter(c=>!sub||c>=sub-0.01);total=ok.length?Math.max(...ok):0}
+  if(!total&&expected)total=expected;
   if(!total){let mx=0;lines.forEach((l,i)=>{if(/COMPTANT|CASH|MONNAIE|CHANGE|REMIS|ARGENT/.test(N[i]))return;for(const v of amountsIn(l))if(v<20000&&v>mx)mx=v});total=mx}
   // Date
   let day=null;const t=lines.join(" ");let m;
@@ -958,13 +983,13 @@ function parseReceipt(text){
   if(day&&(day<1||day>31))day=null;
   // Marchand et catégorie
   let who="",cat="";const T=norm(t);
-  for(const [name,c] of STORES)if(T.includes(norm(name))){who=name;cat=c;break}
+  for(const [name,c,label] of STORES)if(T.includes(norm(name))){who=label||name;cat=c;break}
   if(!who){const first=lines.find(l=>/[A-Za-zÀ-ÿ]{3,}/.test(l)&&!/^\d/.test(l));who=first?first.replace(/[^\wÀ-ÿ'&\- ]/g,"").trim().slice(0,40):""}
   return{total,day,who,cat};
 }
 async function scan(file){
   $("scanSt").hidden=false;$("scanStop").hidden=true;
-  if(!file){$("scanMsg").textContent="Aucune photo reçue.";$("scanSub").textContent="Réessaie « Ajouter une facture ».";return}
+  if(!file){$("scanMsg").textContent="Aucune photo reçue.";$("scanSub").textContent="Réessaie « Prendre une photo » ou « Choisir une image ».";return}
   try{$("scanImg").src=URL.createObjectURL(file)}catch(e){}
   if(ocrBusy){$("scanMsg").textContent="Une lecture est déjà en cours…";return}
   ocrBusy=true;
@@ -973,7 +998,8 @@ async function scan(file){
   $("scanMsg").textContent="Lecture de la facture…";$("scanSub").textContent="La première fois, le lecteur se télécharge (quelques Mo). Ensuite c'est plus rapide.";
   try{
     const w=await getWorker((st,p)=>{$("scanSub").textContent=(st==="recognizing text"?"Lecture du texte : ":"Préparation : ")+Math.round(p*100)+" %"});
-    const img=await shrink(file,1800);
+    $("scanSub").textContent="Préparation de l'image…";
+    const img=await shrink(file);
     const {data}=await w.recognize(img);
     const r=parseReceipt(data&&data.text||"");
     setType("dep");
@@ -993,18 +1019,18 @@ async function scan(file){
 }
 $("scanStop").onclick=()=>{};
 const onPick=e=>{const f=e.target.files&&e.target.files[0];scan(f).catch(err=>{$("scanSt").hidden=false;$("scanMsg").textContent="Erreur pendant la lecture. Réessaie.";$("scanSub").textContent=String(err&&err.message||err||"")});e.target.value=""};
-$("pick").addEventListener("change",onPick);
+$("pick").addEventListener("change",onPick);$("cam").addEventListener("change",onPick);
 // Sur certains téléphones, le navigateur recharge la page pendant que l'appareil photo est ouvert : la photo est alors perdue.
 // On le détecte au retour pour expliquer quoi faire au lieu de ne rien afficher.
 const markPending=src=>{try{localStorage.setItem("budget_pendingScan",JSON.stringify({t:Date.now(),src}))}catch(e){}};
 const clearPending=()=>{try{localStorage.removeItem("budget_pendingScan")}catch(e){}};
-$("pick").addEventListener("click",()=>markPending("pick"));
-$("pick").addEventListener("change",clearPending);
+$("pick").addEventListener("click",()=>markPending("pick"));$("cam").addEventListener("click",()=>markPending("cam"));
+$("pick").addEventListener("change",clearPending);$("cam").addEventListener("change",clearPending);
 function checkLostPhoto(){let p=null;try{p=JSON.parse(localStorage.getItem("budget_pendingScan")||"null")}catch(e){}
   clearPending();if(!p||Date.now()-p.t>5*60*1000)return;
   go("ajout");$("scanSt").hidden=false;$("scanStop").hidden=true;$("scanImg").removeAttribute("src");
   $("scanMsg").textContent="La photo n'a pas été reçue.";
-  $("scanSub").textContent="Ton navigateur a rechargé la page. Réessaie « Ajouter une facture ».";}
+  $("scanSub").textContent=p.src==="cam"?"Ton navigateur a rechargé la page pendant la photo. Prends la photo avec l'appli Appareil photo, puis utilise « Choisir une image ».":"Ton navigateur a rechargé la page. Réessaie « Choisir une image ».";}
 
 // ---------- Installation (PWA) ----------
 let installEvt=null;

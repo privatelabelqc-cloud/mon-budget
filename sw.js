@@ -1,5 +1,5 @@
 // Garde l'appli disponible hors ligne. Change VERSION à chaque mise à jour du site.
-const VERSION = "mon-budget-v1";
+const VERSION = "mon-budget-v3";
 const SHELL = ["./", "index.html", "manifest.json", "icon-192.png", "icon-512.png", "icon-maskable-512.png"];
 
 self.addEventListener("install", e => {
