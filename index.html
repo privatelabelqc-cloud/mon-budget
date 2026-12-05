@@ -419,9 +419,9 @@ function delDoc(id){
   return idbDo("docs","readwrite",s=>s.delete(id)).catch(()=>{});
 }
 const saveMonth=m=>put("m_"+m,{items:S.tx[m]||[]});
-const settingsDoc=()=>({budgets:S.budgets,accounts:S.accounts,recurring:S.recurring,cats:S.cats||{dep:cats("dep"),rev:cats("rev")}});
+const settingsDoc=()=>({budgets:S.budgets,accounts:S.accounts,recurring:S.recurring,cats:S.cats||{dep:cats("dep"),rev:cats("rev")},shops:S.shops||{}});
 const saveSettings=()=>put("reglages",settingsDoc());
-function readSettings(v){S.budgets=v.budgets||{};S.accounts=Array.isArray(v.accounts)?v.accounts:[];S.recurring=Array.isArray(v.recurring)?v.recurring:[];S.cats=v.cats||null}
+function readSettings(v){S.budgets=v.budgets||{};S.accounts=Array.isArray(v.accounts)?v.accounts:[];S.recurring=Array.isArray(v.recurring)?v.recurring:[];S.cats=v.cats||null;S.shops=v.shops&&typeof v.shops==="object"?v.shops:{}}
 function resetData(){S.tx={};S.budgets={};S.accounts=[];S.recurring=[];S.cats=null}
 function applyDoc(id,v){if(!v)return;if(id==="reglages")readSettings(v);else if(id.startsWith("m_"))S.tx[id.slice(2)]=Array.isArray(v.items)?v.items:[]}
 function loadLocal(){
@@ -695,7 +695,7 @@ $("fRep").onchange=syncRep;$("fScope").onchange=syncRep;
 let photoReq=0;
 async function showPhoto(id){const n=++photoReq;$("photoBox").hidden=true;if(!id)return;const u=await photoURL(id);if(n!==photoReq||!u)return;$("photoImg").src=u;$("photoLink").href=u;$("photoBox").hidden=false}
 function resetForm(){S.edit=null;$("form").reset();$("fDel").textContent="Supprimer";$("fDel").hidden=true;$("fStop").hidden=true;$("scopeLab").hidden=true;$("byLine").hidden=true;
-  document.querySelector(".seg").hidden=false;$("formTitle").textContent="Nouvelle entrée";$("scanSt").hidden=true;S.fromPhoto=false;S.photo=null;showPhoto(null);
+  document.querySelector(".seg").hidden=false;$("formTitle").textContent="Nouvelle entrée";$("scanSt").hidden=true;S.fromPhoto=false;S.photo=null;S.scanKeys=null;showPhoto(null);
   setType("dep");$("fDate").value=S.month===todayStr().slice(0,7)?todayStr():S.month+"-01"}
 function findTx(id){for(const m in S.tx){const t=S.tx[m].find(x=>x.id===id);if(t)return{t,m}}return null}
 function fillForm(t){
@@ -763,7 +763,10 @@ $("form").addEventListener("submit",e=>{e.preventDefault();
   let acctChanged=false;
   if(S.edit){const old=S.edit.m;acctChanged=applyAcct(S.edit.old,-1)||acctChanged;S.tx[old]=(S.tx[old]||[]).filter(x=>x.id!==t.id);if(old!==m)saveMonth(old)}
   acctChanged=applyAcct(t,1)||acctChanged;
-  (S.tx[m]=S.tx[m]||[]).push(t);saveMonth(m);if(acctChanged)saveSettings();
+  (S.tx[m]=S.tx[m]||[]).push(t);saveMonth(m);
+  // Retient le marchand corrigé pour cette facture : la prochaine facture du même commerce sera reconnue.
+  if(!S.edit&&t.type==="dep"&&S.fromPhoto&&t.who&&S.scanKeys&&S.scanKeys.length){S.shops=S.shops||{};for(const k of S.scanKeys)S.shops[k]={who:t.who,cat:t.cat};acctChanged=true}
+  S.scanKeys=null;if(acctChanged)saveSettings();
   const wasEdit=!!S.edit;S.edit=null;S.fromPhoto=false;S.photo=null;S.month=m;render();go(t.type==="epa"?"epargne":"apercu");
   const msg=wasEdit?"Entrée modifiée.":({dep:"Dépense",rev:"Revenu net",epa:t.dir==="out"?"Retrait":"Cotisation"}[t.type])+" de "+money(amt)+" enregistré.";
   toast(t.type==="dep"?budgetToast(t.cat,m,msg):msg);
@@ -956,36 +959,67 @@ const norm=x=>x.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toUpperCase();
 const AMT=/(\d{1,3}(?:[ ,.]\d{3})*|\d+)\s?[.,]\s?(\d{2})(?!\d)/g;
 const fixDigits=l=>l.replace(/(\d)[Oo](?=\d)/g,"$10").replace(/([.,])[Oo]/g,"$10").replace(/[Oo](?=\d[.,]\d)/g,"0");
 function amountsIn(line){const out=[];let m;const L=fixDigits(line);AMT.lastIndex=0;while((m=AMT.exec(L))){const v=parseFloat(m[1].replace(/[ ,.]/g,"")+"."+m[2]);if(isFinite(v)&&v<100000)out.push(v)}return out}
+// Distance d'édition courte (pour reconnaître un nom mal lu, ex. COSTCC → COSTCO).
+function lev(a,b){if(Math.abs(a.length-b.length)>2)return 9;let p=[...Array(b.length+1).keys()];
+  for(let i=1;i<=a.length;i++){const c=[i];for(let j=1;j<=b.length;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}return p[b.length]}
+// Signes propres à certains commerces, lisibles même quand le logo ne l'est pas.
+const SIGNS=[["Costco","Épicerie",/1018199561|12147.?329|FP\s*=\s*LES\s*DEUX|ENTR\s*:\s*\d+.{0,12}TR[MNH]|WHOLE\s?SALE|NOMBRE D.ARTICLES VEND/]];
+// Numéros de TPS et de TVQ du commerce : on s'en sert pour se souvenir du marchand.
+function taxKeys(T){const out=new Set();let m;const re=/(\d[\dO]{8})\s?RT|(\d[\dO]{9})\s?TQ/g;
+  while((m=re.exec(T)))out.add((m[1]?"RT":"TQ")+(m[1]||m[2]).replace(/O/g,"0"));return[...out]}
+function knownShop(keys){const sh=S.shops||{};
+  for(const k of keys){if(sh[k])return sh[k];for(const s in sh)if(s.slice(0,2)===k.slice(0,2)&&s.length===k.length&&[...s].filter((c,i)=>c!==k[i]).length<=1)return sh[s]}return null}
 function parseReceipt(text){
   const lines=text.split(/\n/).map(l=>l.trim()).filter(Boolean),N=lines.map(norm);
   const lastAmt=i=>{let a=amountsIn(lines[i]);if(!a.length&&lines[i+1]&&!/[A-Z]{3}/.test(N[i+1].slice(0,6)))a=amountsIn(lines[i+1]);return a.length?a[a.length-1]:0};
-  // On lit le sous-total, les taxes, les lignes « TOTAL » et les paiements par carte, puis on les recoupe.
-  let sub=0,taxTotal=0,taxSum=0;const cands=[],pay=[];
+  // On lit le sous-total, les taxes, les lignes « TOTAL », les paiements et la monnaie rendue, puis on les recoupe.
+  const CASH=/COMP[TF]?ANT|CONSTANT|COMPTA|CASH|ESPECES|ARGENT/,CHANGE=/MONNAIE|CHANGE|RENDU/;
+  let sub=0,taxTotal=0,taxLine=0,taxSum=0,cash=0,change=0;const cands=[],pay=[];
   for(let i=0;i<lines.length;i++){const L=N[i];
     if(/SOUS.?TOTAL|SUB.?TOTAL|S\/TOTAL|SOUS.?TOT/.test(L)){const v=lastAmt(i);if(v)sub=v;continue}
     if(/TOTAL.{0,3}TAX|TAXES? TOTAL/.test(L)){const v=lastAmt(i);if(v)taxTotal=v;continue}
-    if(/T\.?P\.?S|G\.?S\.?T|T\.?V\.?Q|Q\.?S\.?T|H\.?S\.?T|^\W*TAXES?\b/.test(L)){const a=amountsIn(lines[i]);if(a.length)taxSum+=a[a.length-1];continue}
-    if(/T[O0]T[A4][L1I]|MONTANT D[UÛ]|A PAYER|GRAND TOTAL/.test(L)&&!/ECONOMI|RABAIS|ARTICLES|POINTS/.test(L)){const v=lastAmt(i);if(v)cands.push(v);continue}
-    if(/VISA|MASTER|DEBIT|INTERAC|CREDIT|AMEX|CARTE|APPROUV/.test(L)&&!/COMPTANT|CASH/.test(L)){const a=amountsIn(lines[i]);if(a.length)pay.push(a[a.length-1])}
+    if(/T\.?P\.?S|G\.?S\.?T|T\.?V\.?Q|Q\.?S\.?T|H\.?S\.?T/.test(L)){const a=amountsIn(lines[i]);if(a.length)taxSum+=a[a.length-1];continue}
+    if(/^\W*TAXES?\b/.test(L)){const a=amountsIn(lines[i]);if(a.length)taxLine=a[a.length-1];continue}
+    if(CASH.test(L)){const a=amountsIn(lines[i]);if(a.length)cash=a[a.length-1];continue}
+    if(CHANGE.test(L)){const a=amountsIn(lines[i]);if(a.length)change=a[a.length-1];continue}
+    if(/ARRONDI|ECONOMI|RABAIS|ARTICLES|POINTS/.test(L))continue;
+    if(/T[O0]T[A4][L1I]|MONTANT D[UÛ]|A PAYER|GRAND TOTAL/.test(L)){const v=lastAmt(i);if(v)cands.push(v);continue}
+    if(/VISA|MASTER|DEBIT|INTERAC|CREDIT|AMEX|CARTE|APPROUV/.test(L)){const a=amountsIn(lines[i]);if(a.length)pay.push(a[a.length-1])}
   }
-  const tax=taxTotal||taxSum,expected=sub?Math.round((sub+tax)*100)/100:0,near=(a,b)=>Math.abs(a-b)<=0.06;
+  const r2=x=>Math.round(x*100)/100,near=(a,b,e)=>Math.abs(a-b)<=(e||0.06);
+  // Taxes : la ligne TAXE, le TOTAL TAXES et TPS + TVQ se vérifient entre eux ; on garde la valeur confirmée.
+  const paidCash=cash&&change&&cash>change?r2(cash-change):0;
+  const tv=[taxTotal,taxLine,r2(taxSum)].filter(v=>v>0);
+  let tax=tv.find((v,i)=>tv.some((w,j)=>j!==i&&near(v,w,0.02)))||(sub&&paidCash?tv.find(v=>near(sub+v,paidCash)):0)||tv[0]||0;
+  const expected=sub?r2(sub+tax):0;
+  // Montants plausibles : jamais le comptant remis, et pas plus de 20 % au-dessus du sous-total.
+  const ok=v=>v>0&&!(cash&&near(v,cash,0.001))&&(!sub||(v>=sub-0.01&&v<=sub*1.2+1));
   let total=0;
-  if(expected)total=cands.find(c=>near(c,expected))||pay.find(c=>near(c,expected))||0;
-  if(!total&&pay.length)total=Math.max(...pay);
-  if(!total&&cands.length){const ok=cands.filter(c=>!sub||c>=sub-0.01);total=ok.length?Math.max(...ok):0}
+  if(expected)total=cands.find(c=>near(c,expected))||pay.find(c=>near(c,expected))||(paidCash&&near(paidCash,expected)?expected:0);
+  if(!total&&expected&&tax)total=expected;
+  if(!total)total=pay.filter(ok).sort((a,b)=>b-a)[0]||0;
+  if(!total)total=cands.filter(ok).sort((a,b)=>b-a)[0]||0;
+  if(!total&&paidCash&&ok(paidCash))total=paidCash;
   if(!total&&expected)total=expected;
-  if(!total){let mx=0;lines.forEach((l,i)=>{if(/COMPTANT|CASH|MONNAIE|CHANGE|REMIS|ARGENT/.test(N[i]))return;for(const v of amountsIn(l))if(v<20000&&v>mx)mx=v});total=mx}
+  if(!total){let mx=0;lines.forEach((l,i)=>{if(CASH.test(N[i])||CHANGE.test(N[i]))return;for(const v of amountsIn(l))if(v<20000&&v>mx&&!(cash&&near(v,cash,0.001)))mx=v});total=mx}
   // Date
   let day=null;const t=lines.join(" ");let m;
   if((m=t.match(/(20\d{2})[\/\-.](\d{1,2})[\/\-.](\d{1,2})/)))day=+m[3];
   else if((m=t.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](20\d{2}|\d{2})/)))day=+m[1];
   else if((m=norm(t).match(/(\d{1,2})\s*(JANV?|FEVR?|MARS|AVR|MAI|JUIN|JUIL|AOUT|SEPT?|OCT|NOV|DEC)/)))day=+m[1];
   if(day&&(day<1||day>31))day=null;
-  // Marchand et catégorie
-  let who="",cat="";const T=norm(t);
-  for(const [name,c,label] of STORES)if(T.includes(norm(name))){who=label||name;cat=c;break}
-  if(!who){const first=lines.find(l=>/[A-Za-zÀ-ÿ]{3,}/.test(l)&&!/^\d/.test(l));who=first?first.replace(/[^\wÀ-ÿ'&\- ]/g,"").trim().slice(0,40):""}
-  return{total,day,who,cat};
+  // Marchand et catégorie : 1) un commerce déjà corrigé (même no de TPS/TVQ), 2) un nom connu, même un peu mal lu, 3) un signe propre au commerce.
+  let who="",cat="";const T=norm(t),keys=taxKeys(T.replace(/\s+(?=\d)/g,""));
+  const k=knownShop(keys);if(k){who=k.who;cat=k.cat}
+  if(!who)for(const [name,c,label] of STORES)if(T.includes(norm(name))){who=label||name;cat=c;break}
+  if(!who){const words=N.slice(0,10).join(" ").split(/[^A-Z]+/).filter(w=>w.length>=5);
+    for(const [name,c,label] of STORES){const n=norm(name).replace(/[^A-Z]/g,"");if(n.length<5)continue;
+      if(words.some(w=>lev(w,n)<=(n.length>=8?2:1))){who=label||name;cat=c;break}}}
+  if(!who)for(const [name,c,re] of SIGNS)if(re.test(T)){who=name;cat=c;break}
+  // Sinon, la première ligne qui ressemble à un vrai nom ; si rien n'est fiable, on laisse vide plutôt que d'inventer.
+  if(!who){const first=lines.slice(0,6).find(l=>{const w=l.match(/[A-Za-zÀ-ÿ]{5,}/g)||[];const letters=(l.match(/[A-Za-zÀ-ÿ]/g)||[]).length;return w.length&&letters/l.replace(/\s/g,"").length>=0.8});
+    who=first?first.replace(/[^\wÀ-ÿ'&\- ]/g,"").replace(/\s+/g," ").trim().slice(0,40):""}
+  return{total,day,who,cat,keys};
 }
 async function scan(file){
   $("scanSt").hidden=false;$("scanStop").hidden=true;
@@ -1001,7 +1035,7 @@ async function scan(file){
     $("scanSub").textContent="Préparation de l'image…";
     const img=await shrink(file);
     const {data}=await w.recognize(img);
-    const r=parseReceipt(data&&data.text||"");
+    const r=parseReceipt(data&&data.text||"");S.scanKeys=r.keys;
     setType("dep");
     if(r.total>0)$("fAmt").value=r.total.toFixed(2).replace(".",",");
     // La dépense va dans le mois affiché dans l'appli, en gardant le jour de la facture si on le trouve.
@@ -1009,7 +1043,7 @@ async function scan(file){
      const day=r.day||(S.month===todayStr().slice(0,7)?+todayStr().slice(8,10):1);
      $("fDate").value=S.month+"-"+p2(Math.min(Math.max(day,1),last));}
     if(r.cat&&cats("dep").includes(r.cat))$("fCat").value=r.cat;
-    if(r.who)$("fWho").value=r.who;
+    $("fWho").value=r.who||"";
     S.fromPhoto=true;
     if(r.total>0){$("scanMsg").textContent="Facture lue ✓";$("scanSub").textContent="Vérifie le montant, la catégorie et le marchand, puis touche Enregistrer."}
     else{$("scanMsg").textContent="Le total n'a pas été trouvé.";$("scanSub").textContent="La photo est jointe : entre le montant à la main, ou reprends une photo plus nette, à plat et bien éclairée."}
