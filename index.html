@@ -963,7 +963,7 @@ function amountsIn(line){const out=[];let m;const L=fixDigits(line);AMT.lastInde
 function lev(a,b){if(Math.abs(a.length-b.length)>2)return 9;let p=[...Array(b.length+1).keys()];
   for(let i=1;i<=a.length;i++){const c=[i];for(let j=1;j<=b.length;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c}return p[b.length]}
 // Signes propres à certains commerces, lisibles même quand le logo ne l'est pas.
-const SIGNS=[["Pharmaprix","Santé et pharmacie",/PHARMA.?PRIX|SHOPPERS|PHARMACIEN.{0,4}PROPRI|SIMON COURTEMANCHE/],["Costco","Épicerie",/1018199561|12147.?329|FP\s*=\s*LES\s*DEUX|ENTR\s*:\s*\d+.{0,12}TR[MNH]|WHOLE\s?SALE|NOMBRE D.ARTICLES VEND/]];
+const SIGNS=[["Costco","Épicerie",/1018199561|12147.?329|FP\s*=\s*LES\s*DEUX|ENTR\s*:\s*\d+.{0,12}TR[MNH]|WHOLE\s?SALE|NOMBRE D.ARTICLES VEND/]];
 // Numéros de TPS et de TVQ du commerce : on s'en sert pour se souvenir du marchand.
 function taxKeys(T){const out=new Set();let m;const re=/(\d[\dO]{8})\s?RT|(\d[\dO]{9})\s?TQ/g;
   while((m=re.exec(T)))out.add((m[1]?"RT":"TQ")+(m[1]||m[2]).replace(/O/g,"0"));return[...out]}
@@ -1017,7 +1017,6 @@ function parseReceipt(text){
   const withAmt=lines.map(l=>amountsIn(l).length>0),fA=withAmt.indexOf(true),lA=withAmt.lastIndexOf(true);
   const head=(fA<0?N.slice(0,8):N.slice(0,Math.min(fA,8))).concat(lA<0?[]:N.slice(lA+1).slice(-6)).join(" ");
   if(!who)for(const [name,c,label] of STORES)if(hasName(head,name)){who=label||name;cat=c;break}
-  if(!who)for(const [name,c,re] of SIGNS)if(re.test(T)){who=name;cat=c;break}
   if(!who)for(const [name,c,label] of STORES)if(norm(name).length>=6&&hasName(T,name)){who=label||name;cat=c;break}
   if(!who){const words=N.slice(0,10).join(" ").split(/[^A-Z]+/).filter(w=>w.length>=5);
     for(const [name,c,label] of STORES){const n=norm(name).replace(/[^A-Z]/g,"");if(n.length<5)continue;
